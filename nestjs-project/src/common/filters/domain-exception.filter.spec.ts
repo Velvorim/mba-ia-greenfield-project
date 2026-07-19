@@ -27,8 +27,8 @@ describe('DomainExceptionFilter', () => {
       }),
       getArgs: () => [],
       getArgByIndex: () => null,
-      switchToRpc: () => ({}) as any,
-      switchToWs: () => ({}) as any,
+      switchToRpc: () => ({}),
+      switchToWs: () => ({}),
       getType: () => 'http',
     } as unknown as ArgumentsHost;
   });
@@ -51,6 +51,8 @@ describe('DomainExceptionFilter', () => {
     expect(mockJson).toHaveBeenCalledWith({
       statusCode: 401,
       error: 'INVALID_CREDENTIALS',
+      // expect.any() is typed `any` in @types/jest by design — not fixable via our own typing.
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
       message: expect.any(String),
     });
   });
@@ -62,6 +64,8 @@ describe('DomainExceptionFilter', () => {
     expect(mockJson).toHaveBeenCalledWith({
       statusCode: 403,
       error: 'EMAIL_NOT_CONFIRMED',
+      // expect.any() is typed `any` in @types/jest by design — not fixable via our own typing.
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
       message: expect.any(String),
     });
   });
@@ -73,6 +77,8 @@ describe('DomainExceptionFilter', () => {
     expect(mockJson).toHaveBeenCalledWith({
       statusCode: 401,
       error: 'INVALID_TOKEN',
+      // expect.any() is typed `any` in @types/jest by design — not fixable via our own typing.
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
       message: expect.any(String),
     });
   });
@@ -84,6 +90,8 @@ describe('DomainExceptionFilter', () => {
     expect(mockJson).toHaveBeenCalledWith({
       statusCode: 401,
       error: 'TOKEN_EXPIRED',
+      // expect.any() is typed `any` in @types/jest by design — not fixable via our own typing.
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
       message: expect.any(String),
     });
   });
@@ -95,6 +103,8 @@ describe('DomainExceptionFilter', () => {
     expect(mockJson).toHaveBeenCalledWith({
       statusCode: 401,
       error: 'TOKEN_REUSE_DETECTED',
+      // expect.any() is typed `any` in @types/jest by design — not fixable via our own typing.
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
       message: expect.any(String),
     });
   });
