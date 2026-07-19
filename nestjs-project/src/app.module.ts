@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { AuthModule } from './auth/auth.module';
+import { QueueModule } from './queue/queue.module';
 import { StorageModule } from './storage/storage.module';
 import { VideosModule } from './videos/videos.module';
 import appConfig from './config/app.config';
@@ -47,6 +48,7 @@ import { envValidationSchema } from './config/env.validation';
     }),
     AuthModule,
     StorageModule,
+    QueueModule,
     VideosModule,
   ],
   controllers: [AppController],

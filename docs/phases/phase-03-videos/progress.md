@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in progress
-**SIs:** 3/12 completed
+**SIs:** 4/12 completed
 
 ### SI-03.1 — Dependencies, Configuration Namespaces, and Docker Compose (storage, queue, worker scaffolding)
 - **Status:** completed
@@ -17,3 +17,8 @@
 - **Status:** completed
 - **Tests:** 156/156 unit+integration passing (full suite, no regressions); 5 new (`storage.service.integration-spec.ts`: 4, `storage.module.spec.ts`: 1)
 - **Observations:** `StorageModule` is `@Global()` (both API and the future worker bootstrap need `StorageService` without re-importing per feature module). `onModuleInit`'s bucket bootstrap (`HeadBucketCommand` -> `CreateBucketCommand` on `NotFound`) only runs when the Nest application lifecycle actually starts (`app.init()`), not on bare `Test.createTestingModule().compile()` -- both the module test and the service integration test call `createNestApplication()` + `app.init()` explicitly. Verified the full presigned-multipart-upload lifecycle for real against the `storage` (MinIO) Compose service: `CreateMultipartUploadCommand` -> presigned `UploadPartCommand` URL -> real `fetch(url, { method: 'PUT' })` from inside the test -> `CompleteMultipartUploadCommand` -> object readable back via both `HeadObjectCommand` and a presigned `GetObjectCommand` URL.
+
+### SI-03.4 — Queue Module
+- **Status:** completed
+- **Tests:** 158/158 unit+integration passing (full suite, no regressions); 2 new (`queue.module.spec.ts`: 1, `queue.service.integration-spec.ts`: 1)
+- **Observations:** `QueueModule` is `@Global()`, mirroring `StorageModule`. `defaultJobOptions` (attempts: 3, exponential backoff 5000ms, per TD-09) set at `registerQueueAsync` level so every `queue.add()` call inherits them without repeating options at each call site. Confirmed against real Redis: job data and options round-trip correctly through `queue.getJobs(['waiting'])`. BullMQ leaves a Redis connection warm after `app.close()` (`Jest did not exit one second after...` warning) even with `queue.close()` in `afterAll` — cosmetic Jest warning, not a hang or failure; full suite runs clean and exits normally.
