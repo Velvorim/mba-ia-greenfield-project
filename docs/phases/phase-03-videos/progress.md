@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in progress
-**SIs:** 4/12 completed
+**SIs:** 5/12 completed
 
 ### SI-03.1 — Dependencies, Configuration Namespaces, and Docker Compose (storage, queue, worker scaffolding)
 - **Status:** completed
@@ -22,3 +22,8 @@
 - **Status:** completed
 - **Tests:** 158/158 unit+integration passing (full suite, no regressions); 2 new (`queue.module.spec.ts`: 1, `queue.service.integration-spec.ts`: 1)
 - **Observations:** `QueueModule` is `@Global()`, mirroring `StorageModule`. `defaultJobOptions` (attempts: 3, exponential backoff 5000ms, per TD-09) set at `registerQueueAsync` level so every `queue.add()` call inherits them without repeating options at each call site. Confirmed against real Redis: job data and options round-trip correctly through `queue.getJobs(['waiting'])`. BullMQ leaves a Redis connection warm after `app.close()` (`Jest did not exit one second after...` warning) even with `queue.close()` in `afterAll` — cosmetic Jest warning, not a hang or failure; full suite runs clean and exits normally.
+
+### SI-03.5 — Video Domain Exceptions
+- **Status:** completed
+- **Tests:** 163/163 unit+integration passing (full suite, no regressions); 5 new filter cases
+- **Observations:** No changes to `DomainExceptionFilter` itself needed — it already maps any `DomainException` subclass generically via `errorCode`/`httpStatus`, confirmed by the 5 new table-driven test cases passing unmodified.
