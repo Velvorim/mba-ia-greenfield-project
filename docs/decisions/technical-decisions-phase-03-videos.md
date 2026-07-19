@@ -191,6 +191,12 @@ _Subprojects in scope:_
 
 **Decision:** A (`fluent-ffmpeg` + apt-installed binaries)
 
+**Libraries:** `fluent-ffmpeg@^2.1.x`
+
+**Revisions:**
+- 2026-07-19 — Pinned the concrete `ffprobe` output fields persisted to the `videos` table: `duration_seconds` (float), `width`/`height` (px, from the first video stream), `codec` (video stream codec name), `container_format` (from `format.format_name`), `size_bytes` (from `format.size`). Rationale: `plan-validate` AMB-1 — the phase's capability wording named "duração e metadados" without pinning which metadata fields actually get stored, blocking `plan-build`'s Data Model.
+- 2026-07-19 — Pinned the thumbnail extraction timestamp: a frame at 10% of the video's duration (`fluent-ffmpeg`'s `.screenshots({ timestamps: ['10%'] })`), clamped to a 1-second minimum offset for very short videos (avoids grabbing a black/blank opening frame at `t=0`). Rationale: `plan-validate` AMB-2 — "a partir de um frame do vídeo" didn't specify which frame; a fixed-percentage offset is deterministic, needs no extra heuristics (e.g., scene detection), and avoids the common all-black first-frame problem.
+
 ---
 
 ## TD-07: Unique Video URL Strategy
