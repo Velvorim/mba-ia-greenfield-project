@@ -37,15 +37,14 @@ How each external system is handled in tests. These strategies were confirmed wi
 
 ---
 
-## Object Storage — Local Filesystem
+## Object Storage — Real (MinIO, Docker)
 
-**Strategy:** Local filesystem storage in development and tests. S3 in production.
+**Strategy:** Real S3-compatible object storage via the `storage` (MinIO) Docker Compose service — same `@aws-sdk/client-s3` API in dev, test, and prod (S3 in production). No local-filesystem adapter or mocking: `phase-03-videos/TD-02`/`TD-03` commit to S3-compatible storage with no filesystem fallback in the architecture, and per this project's testing policy, external systems reachable via Compose are exercised for real, not simulated.
 
 **Approach:**
-- The storage layer should use an abstraction (e.g., `StorageService` interface) that allows switching between local filesystem and S3
-- In tests, use the local filesystem adapter — no mocking needed
-- Use a temporary directory for test uploads: `os.tmpdir()` or a dedicated `test-uploads/` directory
-- Clean up test files in `afterAll`
+- Point `@aws-sdk/client-s3` at the Compose service name (`http://storage:9000`), never `localhost` — same Docker-networking rule as every other service (`db`, `mailpit`)
+- Integration tests use a real bucket in the running MinIO instance (created once at container init, per `phase-03-videos/TD-02`'s bucket/key layout)
+- Clean up test objects in `afterEach`/`afterAll` via `DeleteObjectCommand`/`DeleteObjectsCommand` — do not leave test fixtures accumulating in the bucket between runs
 
 **Setup pattern:**
 ```typescript
@@ -53,30 +52,33 @@ How each external system is handled in tests. These strategies were confirmed wi
 {
   provide: 'STORAGE_CONFIG',
   useValue: {
-    driver: 'local',
-    basePath: path.join(os.tmpdir(), 'streamtube-test-uploads'),
+    endpoint: process.env.STORAGE_ENDPOINT ?? 'http://storage:9000',
+    region: 'us-east-1',
+    forcePathStyle: true, // required for MinIO
+    credentials: {
+      accessKeyId: process.env.STORAGE_ACCESS_KEY ?? 'streamtube',
+      secretAccessKey: process.env.STORAGE_SECRET_KEY ?? 'streamtube123',
+    },
   },
 }
 ```
 
 **Integration test:**
 ```typescript
-import * as fs from 'fs';
-import * as path from 'path';
-import * as os from 'os';
+import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 
 describe('StorageService (integration)', () => {
-  const testDir = path.join(os.tmpdir(), 'streamtube-test-uploads');
+  const testKey = `test/${crypto.randomUUID()}.txt`;
 
-  afterAll(() => {
-    fs.rmSync(testDir, { recursive: true, force: true });
+  afterEach(async () => {
+    await s3Client.send(new DeleteObjectCommand({ Bucket: 'videos', Key: testKey }));
   });
 
   it('should upload and retrieve a file', async () => {
     const buffer = Buffer.from('test content');
-    const key = await storageService.upload(buffer, 'test.txt');
+    await storageService.upload(buffer, testKey);
 
-    const retrieved = await storageService.get(key);
+    const retrieved = await storageService.get(testKey);
     expect(retrieved.toString()).toBe('test content');
   });
 });
@@ -84,15 +86,15 @@ describe('StorageService (integration)', () => {
 
 ---
 
-## Message Queue — Real (Docker)
+## Message Queue — Real (BullMQ + Redis, Docker)
 
-**Strategy:** Real message broker in Docker. The specific technology is TBD per the architecture diagram (likely BullMQ with Redis or RabbitMQ).
+**Strategy:** Real Redis-backed queue in Docker via `@nestjs/bullmq` — decided in `phase-03-videos/TD-01` (BullMQ + Redis). A `redis` service runs in `compose.yaml` alongside `db` and `mailpit`; the video worker (`phase-03-videos/TD-05`) is a second Compose service consuming the same queue.
 
-**When the queue technology is chosen, configure:**
-- A queue broker service in `compose.yaml` (e.g., Redis for BullMQ, RabbitMQ for AMQP)
-- Test isolation: use dedicated test queues or clean queues between tests
+**Configure:**
+- A `redis` service in `compose.yaml` (image `redis:7` or similar), reached via the Compose service name (`redis`), never `localhost`
+- Test isolation: use a dedicated queue name per test suite, or clean the queue between tests (`queue.drain()` / `queue.obliterate()`)
 - For publisher tests: assert the job is enqueued with correct data
-- For consumer tests: submit a job and assert the processing outcome
+- For consumer tests: submit a job and assert the processing outcome (real FFmpeg run against a small fixture video + the real `storage` service — not mocked, per this project's "don't simulate what Compose can run for real" policy)
 
 **Setup pattern (BullMQ example):**
 ```typescript

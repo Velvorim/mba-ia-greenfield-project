@@ -34,6 +34,19 @@ docker compose exec nestjs-api npm run start:dev
 Services:
 - `nestjs-api` — NestJS API, port `3000`
 - `db` — PostgreSQL 17, port `5432`, database `streamtube`, user/password `streamtube`
+- `video-worker` — separate Nest application (`Dockerfile.worker`, based on `node:25.6.0-slim` + `ffmpeg`) that consumes the `video-processing` BullMQ queue; runs continuously via `npm run start:worker:dev`, no exposed port
+- `storage` — MinIO (S3-compatible object storage), ports `9000` (API) / `9001` (console)
+- `redis` — Redis 7, port `6379`, backs the BullMQ `video-processing` queue
+
+### Video Worker gotcha: restart after code changes
+
+`video-worker`'s `ts-node-dev --respawn` file-watcher does **not** reliably pick up changes on this project's Windows Docker Desktop bind mount (`.:/home/node/app`) — a known class of issue with polling-based watchers on Windows volumes. After editing anything in the worker's module graph (`src/worker.module.ts`, `src/worker.main.ts`, `src/videos/processors/**`, or any module they import), run:
+
+```bash
+docker compose restart video-worker
+```
+
+before trusting any test or manual QA that depends on the worker actually processing a job. Symptom when this is skipped: jobs sit unconsumed in Redis (`docker compose exec redis redis-cli LRANGE bull:video-processing:wait 0 -1`) and the video row stays stuck at `status: processing` with no `processing_error` — i.e. the worker never picked the job up, as opposed to picking it up and failing.
 
 All verification and teardown commands run on the **host machine**:
 
@@ -62,6 +75,8 @@ docker compose down
 npm run start:dev                        # Dev server with hot-reload
 npm run build                            # Compile to dist/
 npm run start:prod                       # Run compiled build
+npm run start:worker:dev                 # Video worker with hot-reload (see the restart gotcha above)
+npm run start:worker:prod                # Video worker, compiled build
 
 npm test                                 # Unit tests
 npm run test:watch                       # Unit tests in watch mode
@@ -94,6 +109,15 @@ docker compose exec nestjs-api npm run test:e2e   # already configured
 Parallel execution causes FK violations, deadlocks, and cross-suite contamination because suites truncate or seed shared tables concurrently.
 
 During active development, run only the tests related to the file being changed (`npm test -- path/to/file.spec.ts`). Before declaring a task done, run the full suite — see the global `CLAUDE.md` → "Definition of Done (Technical)".
+
+**Exception — `src/videos/processors/video-processing.processor.integration-spec.ts` must run in `video-worker`, not `nestjs-api`.** It exercises the real ffmpeg pipeline, and `ffprobe`/`ffmpeg` are only installed in the `video-worker` image (by design — the API image stays lean). Run it separately:
+
+```bash
+docker compose exec nestjs-api npm test -- --runInBand --testPathIgnorePatterns="video-processing.processor.integration-spec"
+docker compose exec video-worker npx jest --runInBand src/videos/processors/video-processing.processor.integration-spec.ts
+```
+
+Both must pass for the unit+integration layer to be considered green.
 
 ## Long-running Processes
 
@@ -148,6 +172,17 @@ NestJS with standard module structure. Source lives in `src/`, compiled output i
 
 - Each domain feature gets its own module (e.g., `UsersModule`, `VideosModule`) registered in `AppModule`
 - Controllers handle HTTP routing; Services hold business logic; both are scoped to their module
+
+### Videos Module
+
+`VideosModule` (`src/videos/`) implements upload, processing, and playback for videos:
+
+- **Upload:** `POST /videos` creates a draft `Video` row and opens a real S3 multipart upload against MinIO (100MB parts). `POST /videos/:id/upload-parts` issues presigned PUT URLs per part; the client uploads bytes directly to storage. `POST /videos/:id/upload-complete` finalizes the multipart upload, flips the video to `processing`, and enqueues a `video-processing` job. All three require authentication and enforce channel ownership.
+- **Processing:** `VideoProcessingProcessor` (`src/videos/processors/`, registered only in `WorkerModule`, never in the API's `VideosModule` providers) consumes the queue in the separate `video-worker` process: downloads the original from storage, runs real `ffprobe` for metadata (duration/width/height/codec/container/size) and `ffmpeg` to extract a thumbnail at 10% of the duration (1s minimum), uploads the thumbnail, and flips the video to `ready`. On exhausted retries (BullMQ: 3 attempts, exponential backoff) it flips to `error` with `processing_error` set.
+- **Read/playback:** `GET /videos/:id` (public) returns status and metadata. `GET /videos/:id/stream` and `GET /videos/:id/download` (both public) 302-redirect to a freshly presigned MinIO GET URL (5-minute expiry); the target URL natively supports `Range` requests. Both return `409 VIDEO_NOT_READY` unless `status === 'ready'`.
+- **Storage keys:** `{channelId}/{videoId}/original.<ext>` and `{channelId}/{videoId}/thumbnail.jpg`, built by `StorageService.buildVideoKey`/`buildThumbnailKey`.
+
+See `docs/phases/phase-03-videos/phase-03-videos.md` for the full technical spec (data model, API contracts, error catalog) and `docs/decisions/technical-decisions-phase-03-videos.md` for the underlying decisions (queue tech, upload strategy, streaming approach, worker design).
 
 ## Code Conventions
 
