@@ -23,6 +23,7 @@ services:
       dockerfile: Dockerfile.worker
     volumes:
       - .:/home/node/app
+    command: npm run start:worker:dev
     depends_on:
       db:
         condition: service_healthy
