@@ -28,19 +28,23 @@ describe('video-processing queue (integration)', () => {
   }, 20000);
 
   afterAll(async () => {
-    await queue.obliterate({ force: true });
-    await queue.close();
+    // Do not close the queue/connection here: @nestjs/bullmq shares its Redis
+    // connection across TestingModule instances within the same --runInBand
+    // process, so closing it here breaks later test files that reuse it.
+    // Jest's own process teardown reaps the connection at the end of the run.
+    await queue.drain(true);
   });
 
   it('should enqueue a job with the default retry/backoff options', async () => {
     const videoId = crypto.randomUUID();
     const job = await queue.add('process', { videoId });
 
+    // Assert on the job returned by `add()` itself rather than re-fetching it
+    // by state (e.g. `getJobs(['waiting'])`): a real worker may be consuming
+    // this queue concurrently (the `video-worker` Compose service), so the
+    // job can already be active/completed/failed by the time this runs.
+    expect(job.data).toEqual({ videoId });
     expect(job.opts.attempts).toBe(3);
     expect(job.opts.backoff).toEqual({ type: 'exponential', delay: 5000 });
-
-    const waitingJobs = await queue.getJobs(['waiting']);
-    const found = waitingJobs.find((j) => j.id === job.id);
-    expect(found?.data).toEqual({ videoId });
   }, 15000);
 });
