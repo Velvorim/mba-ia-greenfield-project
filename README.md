@@ -44,9 +44,9 @@ O projeto é um monorepo baseado em containers Docker. Cada subprojeto sobe sua 
 - **API** (NestJS 11) — regras de negócio, autenticação (JWT + refresh token rotation), envio de e-mails e acesso ao banco.
 - **Database** (PostgreSQL 17) — usuários, canais e tokens de autenticação.
 - **Email Service** (Mailpit) — captura os e-mails transacionais (confirmação de conta e recuperação de senha) em uma UI local.
-- **Video Worker** (FFmpeg) — processamento de vídeos *(planejado — Fase 03)*.
-- **Object Storage** (S3/MinIO) — arquivos de vídeo e thumbnails *(planejado — Fase 03)*.
-- **Message Queue** — fila de processamento de vídeos *(planejado — Fase 03)*.
+- **Video Worker** (FFmpeg) — aplicação Nest separada (`worker.main.ts`), consome a fila e processa vídeos (metadados via `ffprobe`, thumbnail via `ffmpeg`).
+- **Object Storage** (S3/MinIO) — arquivos de vídeo e thumbnails, via `StorageService` (`@aws-sdk/client-s3`), upload multipart pré-assinado.
+- **Message Queue** — BullMQ + Redis, fila `video-processing` com 3 tentativas e backoff exponencial.
 
 O diagrama de arquitetura completo (C4) está em `docs/diagrams/software-arch.mermaid`.
 
@@ -79,6 +79,9 @@ Serviços disponíveis:
 | API NestJS | http://localhost:3000 |
 | PostgreSQL | `localhost:5432` (db/user/senha: `streamtube`) |
 | Mailpit (UI de e-mails) | http://localhost:8025 |
+| MinIO (S3 API / Console) | http://localhost:9000 / http://localhost:9001 |
+| Redis (fila BullMQ) | `localhost:6379` |
+| Video Worker | sem porta exposta — consome a fila continuamente |
 | Swagger (opcional) | http://localhost:3000/api/docs — habilite com `SWAGGER_ENABLED=true` |
 
 ### 2. Frontend (Next.js)
@@ -123,7 +126,7 @@ Sufixos: `*.test.ts(x)` (unitário), `*.integration.test.ts(x)` (Route Handlers 
 
 ## ✅ Funcionalidades implementadas
 
-**Fase 01 — Configuração base** e **Fase 02 — Autenticação** estão concluídas (backend + frontend).
+**Fase 01 — Configuração base**, **Fase 02 — Autenticação** (backend + frontend) e **Fase 03 — Upload e Processamento de Vídeos** (backend) estão concluídas.
 
 ### Autenticação (Fase 02)
 
@@ -150,16 +153,36 @@ Telas e Route Handlers BFF (`next-frontend`):
 
 Segurança: senhas com **Argon2**, **JWT** com `JwtAuthGuard` global (opt-out via `@Public()`), **rotação de refresh token** com detecção de reuso, **rate limiting** (`ThrottlerGuard`) nos endpoints de auth, e sessão no navegador via **iron-session** (cookies HTTP-only).
 
+### Upload e Processamento de Vídeos (Fase 03)
+
+Upload direto ao storage via multipart pré-assinado (até 10GB, sem passar o arquivo pela API), pré-cadastro do vídeo como rascunho, processamento automático em segundo plano (extração de metadados + thumbnail com FFmpeg real) e streaming/download via redirect para URL pré-assinada.
+
+Endpoints da API (`nestjs-project`):
+
+| Método & Rota | Descrição |
+|---------------|-----------|
+| `POST /videos` | Cria o rascunho do vídeo e inicia o multipart upload |
+| `POST /videos/:id/upload-parts` | Emite URLs pré-assinadas para cada parte do upload |
+| `POST /videos/:id/upload-complete` | Finaliza o upload, marca como `processing` e enfileira o job |
+| `GET /videos/:id` | Detalhe público do vídeo (status e metadados) |
+| `GET /videos/:id/stream` | Redirect (302) para URL de streaming com suporte a `Range`/`206` |
+| `GET /videos/:id/download` | Redirect (302) para URL de download (`Content-Disposition: attachment`) |
+
+Ciclo de status do vídeo: `draft → processing → ready | error`. O worker (`nestjs-project/src/worker.main.ts`) roda como aplicação Nest separada, consome a fila `video-processing` (BullMQ + Redis) e processa com `ffmpeg`/`ffprobe` reais — 3 tentativas com backoff exponencial antes de marcar `error`.
+
 ## 🛠️ Estrutura do Projeto
 
 ```
 green-field-ia-project/
 ├── docs/
 │   ├── project-plan.md                  # Planejamento geral do projeto
+│   ├── decisions/                       # Decisões técnicas (research) por fase
+│   │   └── technical-decisions-phase-03-videos.md
 │   ├── phases/                          # Planos e implementação por fase
 │   │   ├── phase-01-configuracao-base/
 │   │   ├── phase-02-auth/               # Auth (backend)
-│   │   └── phase-02-auth-frontend/      # Auth (frontend)
+│   │   ├── phase-02-auth-frontend/      # Auth (frontend)
+│   │   └── phase-03-videos/             # Upload/processamento de vídeos (backend)
 │   └── diagrams/
 │       └── software-arch.mermaid        # Diagrama de arquitetura (C4)
 ├── nestjs-project/                      # Backend API (NestJS 11)
@@ -167,13 +190,20 @@ green-field-ia-project/
 │   │   ├── auth/                        # Cadastro, login, JWT, refresh, reset de senha
 │   │   ├── users/                       # Entidade e serviço de usuários
 │   │   ├── channels/                    # Canal 1:1 por usuário (nickname do e-mail)
+│   │   ├── videos/                      # Upload, processamento e streaming de vídeos
+│   │   │   └── processors/              # VideoProcessingProcessor (worker, ffmpeg/ffprobe)
+│   │   ├── storage/                     # StorageService (S3/MinIO, multipart pré-assinado)
+│   │   ├── queue/                       # QueueModule (BullMQ, fila video-processing)
 │   │   ├── mail/                        # Envio de e-mails (templates Handlebars)
 │   │   ├── common/                      # Filtros, pipes e exceptions de domínio
 │   │   ├── config/                      # Configs namespaced (Joi)
-│   │   └── database/                    # data-source, migrations e seeds
-│   ├── test/                            # Testes e2e
-│   ├── compose.yaml                     # Docker Compose (API + PostgreSQL + Mailpit)
-│   └── Dockerfile.dev
+│   │   ├── database/                    # data-source, migrations e seeds
+│   │   ├── worker.module.ts             # Módulo da aplicação do video worker
+│   │   └── worker.main.ts               # Bootstrap do video worker (processo separado)
+│   ├── test/                            # Testes e2e + fixtures reais (sample.mp4)
+│   ├── compose.yaml                     # Docker Compose (API + PostgreSQL + Mailpit + MinIO + Redis + video-worker)
+│   ├── Dockerfile.dev
+│   └── Dockerfile.worker                # Imagem do video worker (inclui ffmpeg)
 ├── next-frontend/                       # Frontend (Next.js 16, App Router)
 │   ├── app/                             # Rotas, layouts, páginas e Route Handlers BFF
 │   ├── components/                      # Componentes de auth, UI (shadcn) e ícones
@@ -194,7 +224,7 @@ green-field-ia-project/
 |------|-----------|--------|
 | **01** | Configuração Base do Projeto | ✅ Concluída |
 | **02** | Cadastro, Login e Gerenciamento de Conta | ✅ Concluída |
-| **03** | Upload e Processamento de Vídeos | ⏳ Planejada |
+| **03** | Upload e Processamento de Vídeos | ✅ Concluída (backend) |
 | **04** | Gerenciamento de Vídeos e Canal | ⏳ Planejada |
 | **05** | Página de Visualização do Vídeo | ⏳ Planejada |
 | **06** | Interações Sociais (Likes, Comentários, Inscrições) | ⏳ Planejada |
@@ -207,9 +237,11 @@ Detalhes completos em `docs/project-plan.md`.
 | Camada | Tecnologia |
 |--------|------------|
 | Frontend | Next.js 16, React 19, TypeScript, Tailwind CSS 4, shadcn/ui, React Hook Form + Zod, iron-session, openapi-fetch |
-| Backend | NestJS 11, TypeScript, TypeORM, JWT, Argon2, Mailer (Handlebars) |
+| Backend | NestJS 11, TypeScript, TypeORM, JWT, Argon2, Mailer (Handlebars), BullMQ, `@aws-sdk/client-s3`, `fluent-ffmpeg` |
 | Banco de Dados | PostgreSQL 17 |
 | E-mail (dev) | Mailpit |
+| Object Storage | MinIO (S3-compatible) |
+| Fila | Redis + BullMQ |
 | Containerização | Docker, Docker Compose |
 | Testes | Jest, Supertest (backend); Vitest, MSW, Playwright (frontend) |
 | Qualidade | ESLint, Prettier |
