@@ -3,10 +3,15 @@ import { DomainExceptionFilter } from './domain-exception.filter';
 import {
   EmailAlreadyExistsException,
   EmailNotConfirmedException,
+  ForbiddenVideoOwnershipException,
   InvalidCredentialsException,
   InvalidTokenException,
+  InvalidUploadPartsException,
   TokenExpiredException,
   TokenReuseDetectedException,
+  UploadAlreadyCompletedException,
+  VideoNotFoundException,
+  VideoNotReadyException,
 } from '../exceptions/domain.exception';
 
 describe('DomainExceptionFilter', () => {
@@ -104,6 +109,66 @@ describe('DomainExceptionFilter', () => {
       statusCode: 401,
       error: 'TOKEN_REUSE_DETECTED',
       // expect.any() is typed `any` in @types/jest by design — not fixable via our own typing.
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+      message: expect.any(String),
+    });
+  });
+
+  it('maps VideoNotFoundException to 404 with VIDEO_NOT_FOUND', () => {
+    filter.catch(new VideoNotFoundException(), mockHost);
+
+    expect(mockStatus).toHaveBeenCalledWith(404);
+    expect(mockJson).toHaveBeenCalledWith({
+      statusCode: 404,
+      error: 'VIDEO_NOT_FOUND',
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+      message: expect.any(String),
+    });
+  });
+
+  it('maps ForbiddenVideoOwnershipException to 403 with FORBIDDEN_VIDEO_OWNERSHIP', () => {
+    filter.catch(new ForbiddenVideoOwnershipException(), mockHost);
+
+    expect(mockStatus).toHaveBeenCalledWith(403);
+    expect(mockJson).toHaveBeenCalledWith({
+      statusCode: 403,
+      error: 'FORBIDDEN_VIDEO_OWNERSHIP',
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+      message: expect.any(String),
+    });
+  });
+
+  it('maps VideoNotReadyException to 409 with VIDEO_NOT_READY', () => {
+    filter.catch(new VideoNotReadyException(), mockHost);
+
+    expect(mockStatus).toHaveBeenCalledWith(409);
+    expect(mockJson).toHaveBeenCalledWith({
+      statusCode: 409,
+      error: 'VIDEO_NOT_READY',
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+      message: expect.any(String),
+    });
+  });
+
+  it('maps UploadAlreadyCompletedException to 409 with UPLOAD_ALREADY_COMPLETED', () => {
+    filter.catch(new UploadAlreadyCompletedException(), mockHost);
+
+    expect(mockStatus).toHaveBeenCalledWith(409);
+    expect(mockJson).toHaveBeenCalledWith({
+      statusCode: 409,
+      error: 'UPLOAD_ALREADY_COMPLETED',
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+      message: expect.any(String),
+    });
+  });
+
+  it('maps InvalidUploadPartsException to 400 with INVALID_UPLOAD_PARTS', () => {
+    filter.catch(new InvalidUploadPartsException(), mockHost);
+
+    expect(mockStatus).toHaveBeenCalledWith(400);
+    expect(mockJson).toHaveBeenCalledWith({
+      statusCode: 400,
+      error: 'INVALID_UPLOAD_PARTS',
       // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
       message: expect.any(String),
     });
